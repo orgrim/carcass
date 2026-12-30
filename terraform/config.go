@@ -140,7 +140,7 @@ func NewConfiguration(modulePath string, domain string, netCIDR string) (Config,
 		ReqProviders: ReqProvider{
 			Libvirt: ProviderInfo{
 				Source:  "dmacvicar/libvirt",
-				Version: "~> 0.6.3",
+				Version: "~> 0.9.9",
 			},
 		},
 	}

@@ -31,12 +31,12 @@ func bootstrap(cmd *cobra.Command, args []string) {
 		log.Fatalln("invalid data directory:", err)
 	}
 
-	err = terraform.InstallTerraform(binDir, "0.15.3")
+	err = terraform.InstallTerraform(binDir, "1.17.3")
 	if err != nil {
 		log.Fatalln("could not install terraform:", err)
 	}
 
-	err = terraform.InstallLibvirtProvider(binDir, "0.6.3")
+	err = terraform.InstallLibvirtProvider(binDir, "0.9.9")
 	if err != nil {
 		log.Fatalln("could not install terraform-libvirt-provider:", err)
 	}
@@ -51,7 +51,7 @@ func bootstrap(cmd *cobra.Command, args []string) {
 		log.Fatalln(err)
 	}
 
-	err = terraform.LinkLibvirtProvider(binDir, "0.6.3")
+	err = terraform.LinkLibvirtProvider(binDir, "0.9.9")
 	if err != nil {
 		log.Fatalln(err)
 	}

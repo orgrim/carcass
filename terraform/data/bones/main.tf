@@ -3,32 +3,61 @@
 # modifier son /etc/resolv.conf, soit ajouter des entrées dans
 # /etc/hosts
 resource "libvirt_network" "network" {
-  name = var.net_name
-  mode = "nat"
-  domain = var.dns_domain
-  addresses = [ var.net_cidr ]
-  dns {
-    enabled = true
-    dynamic "hosts" {
-      for_each = var.vms
-      content {
-        hostname = "${hosts.key}.${var.dns_domain}"
-        ip = hosts.value.ip
-      }
+  name      = var.net_name
+  autostart = true
+
+  domain = {
+    name = var.dns_domain
+  }
+
+  forward = {
+    mode = "nat"
+    nat = {
+      addresses = [{
+        start = cidrhost(var.net_cidr, 1)
+        end   = cidrhost(var.net_cidr, -2)
+      }]
     }
   }
-  dhcp {
-    enabled = false
+
+  ips = [{
+    address = cidrhost(var.net_cidr, 0)
+    prefix  = tonumber(split("/", var.net_cidr)[1])
+  }]
+
+  # Pas de dhcp: aucune plage n'est définie, le DHCP est désactivé.
+  dns = {
+    enable = "yes"
+    host = [
+      for name, vm in var.vms : {
+        hostnames = [{
+          hostname = "${name}.${var.dns_domain}"
+        }]
+        ip = vm.ip
+      }
+    ]
   }
-  autostart = true
 }
 
 # distrib-base.qcow2 must exist in the storage pool
 resource "libvirt_volume" "os_volume" {
   name = "os_volume-${each.key}.${var.dns_domain}.qcow2"
-  base_volume_name = "${each.value.distrib}-base.qcow2"
-  base_volume_pool = var.storage_pool
   pool = var.storage_pool
+
+  # Clone de l'image de base du pool (backing store qcow2)
+  backing_store = {
+    path   = "${each.value.distrib}-base.qcow2"
+    format = {
+      type = "qcow2"
+    }
+  }
+
+  target = {
+    format = {
+      type = "qcow2"
+    }
+  }
+
   for_each = var.vms
 }
 
@@ -36,7 +65,14 @@ resource "libvirt_volume" "data_volume" {
   name = "data_volume-${each.key}.${var.dns_domain}.qcow2"
   pool = var.storage_pool
 
-  size  = each.value.data_size
+  capacity = each.value.data_size
+
+  target = {
+    format = {
+      type = "qcow2"
+    }
+  }
+
   for_each = var.vms
 }
 
@@ -45,12 +81,12 @@ resource "libvirt_volume" "data_volume" {
 data "template_file" "ci_user_data" {
   template = file("${path.module}/cloud_init_user_data")
   vars = {
-    username = var.user_name
+    username   = var.user_name
     ssh_pubkey = var.user_pubkey
   }
 }
 
-data "template_file"  "ci_meta_data" {
+data "template_file" "ci_meta_data" {
   template = file("${path.module}/cloud_init_meta_data")
   vars = {
     hostname = "${each.key}.${var.dns_domain}"
@@ -58,62 +94,110 @@ data "template_file"  "ci_meta_data" {
   for_each = var.vms
 }
 
-data "template_file"  "ci_network_config" {
+data "template_file" "ci_network_config" {
   template = file("${path.module}/cloud_init_network_config")
   vars = {
-    ip = each.value.ip
-    gw = cidrhost(var.net_cidr, 1)
+    ip     = each.value.ip
+    gw     = cidrhost(var.net_cidr, 1)
     domain = var.dns_domain
-    iface = each.value.iface
+    iface  = each.value.iface
   }
   for_each = var.vms
 }
 
 resource "libvirt_cloudinit_disk" "ci_disk" {
   name = "cloud_init-${each.key}.${var.dns_domain}.iso"
-  pool = var.storage_pool
 
-  user_data = data.template_file.ci_user_data.rendered
-  meta_data = data.template_file.ci_meta_data[each.key].rendered
+  user_data      = data.template_file.ci_user_data.rendered
+  meta_data      = data.template_file.ci_meta_data[each.key].rendered
   network_config = data.template_file.ci_network_config[each.key].rendered
+
   for_each = var.vms
 }
 
 resource "libvirt_domain" "kvm" {
-  name = "${each.key}.${var.dns_domain}"
-  memory = each.value.memory
-  vcpu = each.value.vcpu
+  name    = "${each.key}.${var.dns_domain}"
+  memory  = each.value.memory
+  vcpu    = each.value.vcpu
+  type    = "kvm"
+  running = true
 
-  network_interface {
-    addresses = [ each.value.ip ]
-    hostname = "${each.key}.${var.dns_domain}"
-    network_name = var.net_name
+  os = {
+    type = "hvm"
   }
 
-  disk {
-    volume_id = libvirt_volume.os_volume[each.key].id
-    scsi = true
-  }
+  devices = {
+    # Disque système (vda, bus scsi)
+    disks = [
+      {
+        device = "disk"
+        target = {
+          dev = "vda"
+          bus = "scsi"
+        }
+        source = {
+          volume = {
+            pool   = var.storage_pool
+            volume = libvirt_volume.os_volume[each.key].name
+          }
+        }
+      },
+      # Disque de données (vdb, bus scsi)
+      {
+        device = "disk"
+        target = {
+          dev = "vdb"
+          bus = "scsi"
+        }
+        source = {
+          volume = {
+            pool   = var.storage_pool
+            volume = libvirt_volume.data_volume[each.key].name
+          }
+        }
+      },
+      # CD-ROM cloud-init (sda, bus sata: ne décale pas vda/vdb)
+      {
+        device    = "cdrom"
+        read_only = true
+        target = {
+          dev = "sda"
+          bus = "sata"
+        }
+        source = {
+          file = {
+            file = libvirt_cloudinit_disk.ci_disk[each.key].path
+          }
+        }
+      },
+    ]
 
-  disk {
-    volume_id = libvirt_volume.data_volume[each.key].id
-    scsi = true
+    interfaces = [
+      {
+        model = {
+          type = "virtio"
+        }
+        source = {
+          network = {
+            network = var.net_name
+          }
+        }
+      },
+    ]
   }
-
-  cloudinit = libvirt_cloudinit_disk.ci_disk[each.key].id
 
   for_each = var.vms
 }
 
 terraform {
-  required_version = ">= 0.13"
+  required_version = ">= 1.0"
   required_providers {
     libvirt = {
-      source = "dmacvicar/libvirt"
-      version = "~> 0.6.2"
+      source  = "dmacvicar/libvirt"
+      version = "~> 0.9.9"
     }
     template = {
-      source = "hashicorp/template"
+      source  = "hashicorp/template"
       version = "~> 2.1.2"
     }
   }

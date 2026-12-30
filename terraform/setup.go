@@ -5,9 +5,7 @@
 package terraform
 
 import (
-	"archive/tar"
 	"archive/zip"
-	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"errors"
@@ -18,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -182,7 +179,6 @@ func InstallTerraform(destdir string, version string) error {
 	return nil
 }
 
-//
 func InstallLibvirtProvider(destdir string, version string) error {
 	err := os.MkdirAll(destdir, 0755)
 	if err != nil {
@@ -194,14 +190,7 @@ func InstallLibvirtProvider(destdir string, version string) error {
 		return err
 	}
 
-	distrib, err := findHostDistrib()
-	if err != nil {
-		return err
-	}
-
-	if distrib == "Debian" {
-		distrib = "Ubuntu"
-	}
+	distrib := "linux_amd64"
 
 	var sum, archive string
 	for _, l := range chksums {
@@ -235,50 +224,47 @@ func InstallLibvirtProvider(destdir string, version string) error {
 	}
 
 	// extract
-	file, err := os.Open(tmppath)
+	fname := fmt.Sprintf("terraform-provider-libvirt_v%s", version)
+	ar, err := zip.OpenReader(tmppath)
 	if err != nil {
 		return err
 	}
+	defer ar.Close()
 
-	gz, err := gzip.NewReader(file)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-
-	tr := tar.NewReader(gz)
 	found := false
-	binPath := filepath.Join(destdir, "terraform-provider-libvirt")
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break // End of archive
+	for _, f := range ar.File {
+		if f.Name != fname {
+			continue
 		}
+
+		binPath := filepath.Join(destdir, "terraform-provider-libvirt")
+		dst, err := os.Create(binPath)
 		if err != nil {
 			return err
 		}
-		if hdr.Name == "terraform-provider-libvirt" {
-			dst, err := os.Create(binPath)
-			if err != nil {
-				return err
-			}
-			defer dst.Close()
+		defer dst.Close()
 
-			if _, err := io.Copy(dst, tr); err != nil {
-				return err
-			}
-			dst.Close()
-			found = true
-			break
+		rc, err := f.Open()
+		if err != nil {
+			return err
 		}
+		defer rc.Close()
+
+		_, err = io.Copy(dst, rc)
+		if err != nil {
+			return err
+		}
+
+		if err := os.Chmod(binPath, 0755); err != nil {
+			return err
+		}
+
+		found = true
+		break
 	}
 
 	if !found {
 		return fmt.Errorf("could not find the libvirt provider binary in the archive")
-	}
-
-	if err := os.Chmod(binPath, 0755); err != nil {
-		return err
 	}
 
 	return nil
@@ -341,7 +327,7 @@ func checkHash(path, sum string) error {
 
 func getLibvirtProviderSumFile(version string) ([]string, error) {
 	baseUrl := "https://github.com/dmacvicar/terraform-provider-libvirt/releases/download"
-	sumFile := fmt.Sprintf("terraform-provider-libvirt-%s.sha256", version)
+	sumFile := fmt.Sprintf("terraform-provider-libvirt_%s_SHA256SUMS", version)
 	sumFileLocation := fmt.Sprintf("%s/v%s/%s", baseUrl, version, sumFile)
 
 	// Get the checksum
@@ -371,25 +357,6 @@ func getLibvirtProviderSumFile(version string) ([]string, error) {
 	}
 
 	return output, nil
-}
-
-func findHostDistrib() (string, error) {
-	prog, err := exec.LookPath("lsb_release")
-	if err != nil {
-		return "", err
-	}
-
-	cmd := exec.Command(prog, "--id", "--short")
-	out, err := cmd.Output()
-	if err != nil {
-		var cerr *exec.ExitError
-		if errors.As(err, &cerr) {
-			return "", fmt.Errorf("%s:%s", strings.TrimSpace(string(cerr.Stderr)), err)
-		}
-		return "", err
-	}
-
-	return strings.TrimSpace(string(out)), nil
 }
 
 // downloadFile gets the file at the given location and stores it in destdir,
