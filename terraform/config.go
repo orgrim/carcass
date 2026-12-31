@@ -37,6 +37,12 @@ type Module struct {
 	NetworkName string             `hcl:"net_name,optional"`
 	NetworkCIDR string             `hcl:"net_cidr"`
 	Machines    map[string]Machine `hcl:"vms"` // hostname -> Machine
+	// DistribCapacity maps a distribution name to the capacity in bytes of
+	// its base image ({{ distrib }}-base.qcow2) in the storage pool. The os
+	// volume of a VM is cloned from that image, so its capacity must match.
+	// The values are set by the tool when a VM is added, by looking up the
+	// base image volume on the hypervisor.
+	DistribCapacity map[string]int64 `hcl:"distrib_capacity,optional"`
 }
 
 // Since Machine is an object inside terraform, we need to use tags of the
@@ -118,16 +124,18 @@ func NewConfiguration(modulePath string, domain string, netCIDR string) (Config,
 	}
 
 	vms := make(map[string]Machine)
+	capacities := make(map[string]int64)
 
 	mod := Module{
-		Name:        "carcass",
-		Source:      modulePath,
-		StoragePool: "default",
-		Username:    username,
-		Domain:      domain,
-		NetworkName: domain,
-		NetworkCIDR: netCIDR,
-		Machines:    vms,
+		Name:            "carcass",
+		Source:          modulePath,
+		StoragePool:     "default",
+		Username:        username,
+		Domain:          domain,
+		NetworkName:     domain,
+		NetworkCIDR:     netCIDR,
+		Machines:        vms,
+		DistribCapacity: capacities,
 	}
 
 	prov := Provider{

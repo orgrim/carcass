@@ -19,6 +19,17 @@ variable "vms" {
   }
 }
 
+# Capacité en octets de l'image de base de chaque distribution, dans le
+# pool de stockage (fichier {{ distrib }}-base.qcow2). Le volume système
+# d'une VM est un clone (backing store) de cette image, sa capacité doit
+# donc correspondre à celle de l'image de base. Ces valeurs sont fixées
+# par le code Go de carcass qui interroge le pool de stockage au moment
+# de la création de la VM.
+variable "distrib_capacity" {
+  description = "Capacité (en octets) des images de base par distribution. La capacité du volume système doit correspondre à celle de l'image de base."
+  type        = map(number)
+}
+
 variable "dns_domain" {
   description = "Le nom de domaine pour les VM"
   default = "carcass"

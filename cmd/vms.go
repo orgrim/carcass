@@ -6,6 +6,9 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	// "github.com/orgrim/carcass/infra"
+	"github.com/orgrim/carcass/hv"
 	"github.com/orgrim/carcass/terraform"
 	"github.com/spf13/cobra"
 	"log"
@@ -88,6 +91,26 @@ func addvm(cmd *cobra.Command, args []string) {
 		log.Fatalln(err)
 	}
 
+	// The os volume of the VM is a clone (backing store) of the base image
+	// of the distribution in the storage pool, its capacity must match the
+	// capacity of that image. Look up the real capacity of the base image
+	// on the hypervisor and record it in the terraform configuration.
+	h, err := hv.NewHypervisor(Uri)
+	if err != nil {
+		log.Fatalln(err)
+	}
+	defer h.Close()
+
+	baseImg, err := hv.LookupVolume(h, conf.Module.StoragePool, fmt.Sprintf("%s-base.qcow2", distrib))
+	if err != nil {
+		log.Fatalln("could not lookup base image for", distrib+":", err)
+	}
+
+	if conf.Module.DistribCapacity == nil {
+		conf.Module.DistribCapacity = make(map[string]int64)
+	}
+	conf.Module.DistribCapacity[distrib] = baseImg.Capacity
+
 	conf.Module.Machines[vmName] = terraform.Machine{
 		IPAddress:    ipAddress,
 		Distrib:      distrib,
@@ -127,6 +150,10 @@ func selectIFace(distrib string) string {
 		return "ens3"
 	case "debian11":
 		return "ens3"
+	case "debian12":
+		return "ens3"
+	case "debian13":
+		return "enp0s3"
 	case "rocky8":
 		return "ens3"
 	case "centos7":

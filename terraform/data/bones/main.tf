@@ -14,14 +14,14 @@ resource "libvirt_network" "network" {
     mode = "nat"
     nat = {
       addresses = [{
-        start = cidrhost(var.net_cidr, 1)
+        start = cidrhost(var.net_cidr, 2)
         end   = cidrhost(var.net_cidr, -2)
       }]
     }
   }
 
   ips = [{
-    address = cidrhost(var.net_cidr, 0)
+    address = cidrhost(var.net_cidr, 1)
     prefix  = tonumber(split("/", var.net_cidr)[1])
   }]
 
@@ -43,6 +43,13 @@ resource "libvirt_network" "network" {
 resource "libvirt_volume" "os_volume" {
   name = "os_volume-${each.key}.${var.dns_domain}.qcow2"
   pool = var.storage_pool
+
+  # La capacité du volume doit correspondre à celle de l'image de base
+  # dont il est dérivé (backing store). La valeur est fournie par le code
+  # Go de carcass, qui lit la capacité réelle de l'image de base dans le
+  # pool de stockage.
+  capacity      = var.distrib_capacity[each.value.distrib]
+  capacity_unit = "bytes"
 
   # Clone de l'image de base du pool (backing store qcow2)
   backing_store = {
@@ -118,6 +125,7 @@ resource "libvirt_cloudinit_disk" "ci_disk" {
 resource "libvirt_domain" "kvm" {
   name    = "${each.key}.${var.dns_domain}"
   memory  = each.value.memory
+  memory_unit   = "MiB"
   vcpu    = each.value.vcpu
   type    = "kvm"
   running = true
@@ -127,13 +135,13 @@ resource "libvirt_domain" "kvm" {
   }
 
   devices = {
-    # Disque système (vda, bus scsi)
+    # Disque système (vda, bus virtio)
     disks = [
       {
         device = "disk"
         target = {
           dev = "vda"
-          bus = "scsi"
+          bus = "virtio"
         }
         source = {
           volume = {
@@ -141,19 +149,27 @@ resource "libvirt_domain" "kvm" {
             volume = libvirt_volume.os_volume[each.key].name
           }
         }
+        driver = {
+          name = "qemu"
+          type = "qcow2"
+        }
       },
-      # Disque de données (vdb, bus scsi)
+      # Disque de données (vdb, bus virtio)
       {
         device = "disk"
         target = {
           dev = "vdb"
-          bus = "scsi"
+          bus = "virtio"
         }
         source = {
           volume = {
             pool   = var.storage_pool
             volume = libvirt_volume.data_volume[each.key].name
           }
+        }
+        driver = {
+          name = "qemu"
+          type = "qcow2"
         }
       },
       # CD-ROM cloud-init (sda, bus sata: ne décale pas vda/vdb)
@@ -181,6 +197,19 @@ resource "libvirt_domain" "kvm" {
           network = {
             network = var.net_name
           }
+        }
+      },
+    ]
+
+    # Affichage graphique: serveur VNC pour accéder à la console de la
+    # VM depuis virt-manager. Écoute sur la boucle locale de l'hyperviseur,
+    # port choisi automatiquement par libvirt: virt-manager se connecte
+    # directement en tant que client local.
+    graphics = [
+      {
+        vnc = {
+          auto_port = true
+          listen    = "127.0.0.1"
         }
       },
     ]

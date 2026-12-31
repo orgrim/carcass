@@ -28,6 +28,7 @@ type Image struct {
 	Format   string // format of the image qcow2 of other
 	Capacity int64
 	Size     int64
+	Iface    string
 }
 
 // NewImage initializes a Image struct with the given name and associated
